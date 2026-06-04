@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sisteme de Prelucrare Grafica - Proiect Finalizat</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #020202; }
+        #canvas-container { width: 100vw; height: 100vh; }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            font-family: sans-serif; font-size: 20px; color: white;
+            background: rgba(0,0,0,0.8); padding: 15px 25px; border-radius: 8px;
+            z-index: 10; pointer-events: none;
+        }
+        #controls-info {
+            position: absolute; bottom: 20px; left: 20px;
+            font-family: sans-serif; font-size: 14px; color: #aaaaaa;
+            background: rgba(0, 0, 0, 0.6); padding: 10px 15px; border-radius: 6px;
+            pointer-events: none; line-height: 1.4;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">Se descarcă modelul 3D din cloud...</div>
+    <div id="controls-info">
+        <strong>Controale Tastatură:</strong><br>
+        W / S — Zoom In / Zoom Out<br>
+        A / D — Deplasare Stânga / Dreapta<br>
+        Q / E — Deplasare Jos / Sus
+    </div>
+    <div id="canvas-container"></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/examples/jsm/loaders/GLTFLoader.js": "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js",
+                "three/examples/jsm/controls/OrbitControls.js": "https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+        import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+        const scene = new THREE.Scene();
+        // Am setat FOV-ul la 45 (era 10, ceea ce făcea camera mult prea plată/ortografică) pentru un efect de zoom mai vizibil [cite: 118]
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 20, 60); // Poziție inițială optimă pentru vizualizare
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // Iluminare completă, optimizată pentru materiale PBR profesionale [cite: 30, 124]
+        scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+        dirLight.position.set(10, 35, 20);
+        scene.add(dirLight);
+
+        let sistemSolar = null;
+        const loader = new GLTFLoader();
+
+        const modelURL = 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/LeePerrySmith/LeePerrySmith.glb'; 
+        const sistemSolarURL = './models/planet.glb';
+
+        loader.load(
+            sistemSolarURL,
+            (gltf) => {
+                sistemSolar = gltf.scene;
+                sistemSolar.traverse((node) => {
+                    if (node.isMesh) {
+                        node.castShadow = true;
+                        node.receiveShadow = true;
+                    }
+                });
+                sistemSolar.position.set(0, 0, 0);
+                scene.add(sistemSolar);
+                document.getElementById('loading').style.display = 'none';
+            },
+            (xhr) => {
+                const procent = (xhr.loaded / xhr.total) * 100;
+                if (xhr.total > 0) {
+                    document.getElementById('loading').innerText = `Se descarcă sistemul: ${procent.toFixed(0)}%`;
+                }
+            },
+            (error) => {
+                loader.load(modelURL, (gltfFallback) => {
+                    sistemSolar = gltfFallback.scene;
+                    sistemSolar.scale.set(3, 3, 3);
+                    scene.add(sistemSolar);
+                    document.getElementById('loading').style.display = 'none';
+                });
+            }
+        );
+
+        // Fundal interstelar stelar
+        const starsGeo = new THREE.BufferGeometry();
+        const starPositions = new Float32Array(1500 * 3);
+        for(let i = 0; i < 1500 * 3; i++) { starPositions[i] = (Math.random() - 0.5) * 400; }
+        starsGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        const starField = new THREE.Points(starsGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.5 }));
+        scene.add(starField);
+
+        // --- SISTEMUL DE MANAGEMENT PENTRU APĂSAREA TASTELOR ---
+        const keysPressed = {};
+        const speed = 1.2; // Ajustează valoarea pentru a modifica viteza mișcării/zoom-ului
+
+        window.addEventListener('keydown', (event) => {
+            keysPressed[event.key.toLowerCase()] = true;
+        });
+
+        window.addEventListener('keyup', (event) => {
+            keysPressed[event.key.toLowerCase()] = false;
+        });
+
+        function handleKeyboardControls() {
+            // Direcția în care privește camera în mod curent
+            const direction = new THREE.Vector3();
+            camera.getWorldDirection(direction);
+
+            // W - Zoom In (Apropie camera pe vectorul de direcție)
+            if (keysPressed['w']) {
+                camera.position.addScaledVector(direction, speed);
+            }
+            // S - Zoom Out (Depărtează camera pe vectorul de direcție)
+            if (keysPressed['s']) {
+                camera.position.addScaledVector(direction, -speed);
+            }
+
+            // A - Deplasare la stânga (Pan stânga față de orientarea camerei)
+            if (keysPressed['a']) {
+                const left = new THREE.Vector3();
+                left.crossVectors(camera.up, direction).normalize();
+                camera.position.addScaledVector(left, speed);
+            }
+            // D - Deplasare la dreapta (Pan dreapta față de orientarea camerei)
+            if (keysPressed['d']) {
+                const right = new THREE.Vector3();
+                right.crossVectors(direction, camera.up).normalize();
+                camera.position.addScaledVector(right, speed);
+            }
+
+            // Q - Deplasare în jos
+            if (keysPressed['q']) {
+                camera.position.y -= speed;
+            }
+            // E - Deplasare în sus
+            if (keysPressed['e']) {
+                camera.position.y += speed;
+            }
+
+            // Actualizăm ținta OrbitControls pentru ca mișcarea tastelor și mouse-ul să nu intre în conflict
+            controls.target.copy(camera.position).addScaledVector(direction, 10);
+        }
+
+        // Mișcare și animație
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (sistemSolar) {
+                sistemSolar.rotation.y += 0.0025; // Rotație fluidă a modelului [cite: 162]
+            }
+
+            // Procesăm continuu tastele apăsate pentru o mișcare perfect lină
+            handleKeyboardControls();
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
